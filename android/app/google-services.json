@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "845248259787",
+    "project_id": "duochat-4d9b6",
+    "storage_bucket": "duochat-4d9b6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:845248259787:android:b09fd839febf5338261d4e",
+        "android_client_info": {
+          "package_name": "com.duochat.duochat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD3rPhdzuxxg_ciwdO1c9_L00VBdTPHWPk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
