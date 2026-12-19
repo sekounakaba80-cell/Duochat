@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 
 void main() async {
@@ -97,6 +98,15 @@ class _WelcomePageState extends State<WelcomePage> {
         );
 
         await credential.user?.updateDisplayName(name);
+        await FirebaseFirestore.instance
+    .collection('users')
+    .doc(credential.user!.uid)
+    .set({
+  'name': name,
+  'photoUrl': '',
+  'isOnline': false,
+  'createdAt': FieldValue.serverTimestamp(),
+});
 
         if (!mounted) return;
 
