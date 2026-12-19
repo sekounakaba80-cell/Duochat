@@ -37,7 +37,7 @@ class DuoChatApp extends StatelessWidget {
   }
 }
 
-// PAGE DE CONNEXION ET INSCRIPTION
+// CONNEXION ET INSCRIPTION
 
 class WelcomePage extends StatefulWidget {
   const WelcomePage({super.key});
@@ -80,12 +80,12 @@ class _WelcomePageState extends State<WelcomePage> {
     }
 
     if (email.isEmpty || !email.contains('@')) {
-      showMessage('Entre une adresse e-mail valide.');
+      showMessage('Adresse e-mail invalide.');
       return;
     }
 
     if (password.length < 6) {
-      showMessage('Le mot de passe doit contenir au moins 6 caractères.');
+      showMessage('Le mot de passe doit contenir 6 caractères minimum.');
       return;
     }
 
@@ -103,16 +103,14 @@ class _WelcomePageState extends State<WelcomePage> {
 
         await credential.user?.updateDisplayName(name);
 
-        final uid = credential.user!.uid;
-
         await FirebaseFirestore.instance
             .collection('users')
-            .doc(uid)
+            .doc(credential.user!.uid)
             .set({
           'name': name,
           'email': email,
           'photoUrl': '',
-          'isOnline': false,
+          'isOnline': true,
           'createdAt': FieldValue.serverTimestamp(),
         });
       } else {
@@ -130,17 +128,13 @@ class _WelcomePageState extends State<WelcomePage> {
             .set({
           'name': user.displayName ?? 'Utilisateur',
           'email': user.email ?? email,
-          'photoUrl': '',
+          'isOnline': true,
         }, SetOptions(merge: true));
       }
 
       if (!mounted) return;
 
-      showMessage(
-        isRegister
-            ? 'Compte créé avec succès !'
-            : 'Connexion réussie !',
-      );
+      showMessage('Bienvenue sur DuoChat !');
 
       Navigator.pushReplacement(
         context,
@@ -159,11 +153,11 @@ class _WelcomePageState extends State<WelcomePage> {
           message = 'Adresse e-mail invalide.';
           break;
         case 'weak-password':
-          message = 'Choisis un mot de passe plus sécurisé.';
+          message = 'Mot de passe trop faible.';
           break;
         case 'user-not-found':
-        case 'invalid-credential':
         case 'wrong-password':
+        case 'invalid-credential':
           message = 'E-mail ou mot de passe incorrect.';
           break;
         case 'network-request-failed':
@@ -175,13 +169,9 @@ class _WelcomePageState extends State<WelcomePage> {
 
       if (mounted) showMessage(message);
     } catch (e) {
-      if (mounted) {
-        showMessage('Erreur Firebase : $e');
-      }
+      if (mounted) showMessage('Erreur Firebase : $e');
     } finally {
-      if (mounted) {
-        setState(() => loading = false);
-      }
+      if (mounted) setState(() => loading = false);
     }
   }
 
@@ -214,7 +204,6 @@ class _WelcomePageState extends State<WelcomePage> {
             child: Column(
               children: [
                 const SizedBox(height: 25),
-
                 Container(
                   height: 90,
                   width: 90,
@@ -228,9 +217,7 @@ class _WelcomePageState extends State<WelcomePage> {
                     size: 48,
                   ),
                 ),
-
                 const SizedBox(height: 20),
-
                 const Text(
                   'DuoChat',
                   style: TextStyle(
@@ -239,28 +226,17 @@ class _WelcomePageState extends State<WelcomePage> {
                     color: navy,
                   ),
                 ),
-
                 const SizedBox(height: 8),
-
                 const Text(
                   'Restez proches, où que vous soyez.',
                   style: TextStyle(color: Colors.blueGrey),
                 ),
-
                 const SizedBox(height: 35),
-
                 Container(
                   padding: const EdgeInsets.all(23),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(25),
-                    boxShadow: [
-                      BoxShadow(
-                        color: navy.withOpacity(0.08),
-                        blurRadius: 20,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -273,18 +249,14 @@ class _WelcomePageState extends State<WelcomePage> {
                           color: navy,
                         ),
                       ),
-
-                      const SizedBox(height: 8),
-
+                      const SizedBox(height: 10),
                       Text(
                         isRegister
                             ? 'Rejoignez DuoChat gratuitement.'
                             : 'Connectez-vous à votre compte.',
                         style: const TextStyle(color: Colors.grey),
                       ),
-
                       const SizedBox(height: 25),
-
                       if (isRegister) ...[
                         buildField(
                           nameController,
@@ -293,16 +265,13 @@ class _WelcomePageState extends State<WelcomePage> {
                         ),
                         const SizedBox(height: 16),
                       ],
-
                       buildField(
                         emailController,
                         'Adresse e-mail',
                         Icons.email_outlined,
                         keyboardType: TextInputType.emailAddress,
                       ),
-
                       const SizedBox(height: 16),
-
                       TextField(
                         controller: passwordController,
                         obscureText: hidePassword,
@@ -326,18 +295,13 @@ class _WelcomePageState extends State<WelcomePage> {
                           ),
                         ),
                       ),
-
                       const SizedBox(height: 25),
-
                       SizedBox(
                         height: 54,
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(
                             backgroundColor: blue,
                             foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
                           ),
                           onPressed: loading ? null : authenticate,
                           child: loading
@@ -348,16 +312,10 @@ class _WelcomePageState extends State<WelcomePage> {
                                   isRegister
                                       ? 'Créer mon compte'
                                       : 'Se connecter',
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                  ),
                                 ),
                         ),
                       ),
-
-                      const SizedBox(height: 18),
-
+                      const SizedBox(height: 15),
                       TextButton(
                         onPressed: loading
                             ? null
@@ -370,20 +328,13 @@ class _WelcomePageState extends State<WelcomePage> {
                           isRegister
                               ? 'Déjà inscrit ? Se connecter'
                               : 'Pas encore de compte ? S’inscrire',
-                          textAlign: TextAlign.center,
                         ),
                       ),
                     ],
                   ),
                 ),
-
                 const SizedBox(height: 25),
-
-                const Text(
-                  'DuoChat • Votre espace de communication',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.blueGrey),
-                ),
+                const Text('DuoChat • Votre espace de communication'),
               ],
             ),
           ),
@@ -393,7 +344,7 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 }
 
-// PAGE PRINCIPALE ET LISTE DES UTILISATEURS
+// PAGE PRINCIPALE
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -413,6 +364,15 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> logout() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+
+    if (uid != null) {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .update({'isOnline': false});
+    }
+
     await FirebaseAuth.instance.signOut();
 
     if (!mounted) return;
@@ -432,7 +392,10 @@ class _HomePageState extends State<HomePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('DuoChat'),
+        title: const Text(
+          'DuoChat',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         backgroundColor: navy,
         foregroundColor: Colors.white,
         actions: [
@@ -442,7 +405,6 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-
       body: Column(
         children: [
           Padding(
@@ -463,12 +425,8 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           ),
-
           const Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 8,
-            ),
+            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
@@ -481,33 +439,26 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           ),
-
           Expanded(
-            child: StreamBuilder<
-                QuerySnapshot<Map<String, dynamic>>>(
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance
                   .collection('users')
                   .snapshots(),
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return const Center(
-                    child: Text(
-                      'Erreur de chargement des utilisateurs.',
-                    ),
+                    child: Text('Erreur de chargement des utilisateurs.'),
                   );
                 }
 
-                if (snapshot.connectionState ==
-                    ConnectionState.waiting) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(
                     child: CircularProgressIndicator(),
                   );
                 }
 
                 final users = snapshot.data!.docs.where((doc) {
-                  if (doc.id == currentUser?.uid) {
-                    return false;
-                  }
+                  if (doc.id == currentUser?.uid) return false;
 
                   final name =
                       (doc.data()['name'] ?? '').toString();
@@ -517,10 +468,7 @@ class _HomePageState extends State<HomePage> {
 
                 if (users.isEmpty) {
                   return const Center(
-                    child: Text(
-                      'Aucun utilisateur trouvé.',
-                      style: TextStyle(fontSize: 16),
-                    ),
+                    child: Text('Aucun utilisateur trouvé.'),
                   );
                 }
 
@@ -528,7 +476,6 @@ class _HomePageState extends State<HomePage> {
                   itemCount: users.length,
                   itemBuilder: (context, index) {
                     final user = users[index].data();
-
                     final name =
                         (user['name'] ?? 'Utilisateur').toString();
 
@@ -544,35 +491,31 @@ class _HomePageState extends State<HomePage> {
                             name.isNotEmpty
                                 ? name[0].toUpperCase()
                                 : '?',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                            ),
+                            style: const TextStyle(color: Colors.white),
                           ),
                         ),
-
                         title: Text(
                           name,
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-
-                        subtitle: const Text(
-                          'Membre DuoChat',
+                        subtitle: Text(
+                          user['isOnline'] == true
+                              ? 'En ligne'
+                              : 'Membre DuoChat',
                         ),
-
                         trailing: const Icon(
                           Icons.chat_bubble_outline,
                           color: blue,
                         ),
-
                         onTap: () {
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Utilisateur sélectionné : $name',
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ChatPage(
+                                receiverId: users[index].id,
+                                receiverName: name,
                               ),
                             ),
                           );
@@ -582,6 +525,284 @@ class _HomePageState extends State<HomePage> {
                   },
                 );
               },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// PAGE DE DISCUSSION
+
+class ChatPage extends StatefulWidget {
+  final String receiverId;
+  final String receiverName;
+
+  const ChatPage({
+    super.key,
+    required this.receiverId,
+    required this.receiverName,
+  });
+
+  @override
+  State<ChatPage> createState() => _ChatPageState();
+}
+
+class _ChatPageState extends State<ChatPage> {
+  final messageController = TextEditingController();
+  bool sending = false;
+
+  final currentUser = FirebaseAuth.instance.currentUser!;
+
+  String get chatId {
+    final ids = [currentUser.uid, widget.receiverId]..sort();
+    return '${ids[0]}_${ids[1]}';
+  }
+
+  CollectionReference<Map<String, dynamic>> get messages {
+    return FirebaseFirestore.instance
+        .collection('chats')
+        .doc(chatId)
+        .collection('messages');
+  }
+
+  @override
+  void dispose() {
+    messageController.dispose();
+    super.dispose();
+  }
+
+  Future<void> sendMessage() async {
+    final text = messageController.text.trim();
+
+    if (text.isEmpty || sending) return;
+
+    setState(() => sending = true);
+    messageController.clear();
+
+    try {
+      final chatRef = FirebaseFirestore.instance
+          .collection('chats')
+          .doc(chatId);
+
+      await chatRef.set({
+        'participants': [currentUser.uid, widget.receiverId],
+        'lastMessage': text,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      await messages.add({
+        'senderId': currentUser.uid,
+        'receiverId': widget.receiverId,
+        'text': text,
+        'type': 'text',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      messageController.text = text;
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Envoi impossible : $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
+  String formatTime(dynamic value) {
+    if (value is! Timestamp) return '';
+
+    final date = value.toDate();
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+
+    return '$hour:$minute';
+  }
+
+  Widget buildMessage(
+    Map<String, dynamic> data,
+  ) {
+    final isMe = data['senderId'] == currentUser.uid;
+    final text = (data['text'] ?? '').toString();
+
+    return Align(
+      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.78,
+        ),
+        margin: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 5,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 10,
+        ),
+        decoration: BoxDecoration(
+          color: isMe ? blue : Colors.white,
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(16),
+            topRight: const Radius.circular(16),
+            bottomLeft: Radius.circular(isMe ? 16 : 4),
+            bottomRight: Radius.circular(isMe ? 4 : 16),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              text,
+              style: TextStyle(
+                color: isMe ? Colors.white : navy,
+                fontSize: 16,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              formatTime(data['createdAt']),
+              style: TextStyle(
+                color: isMe ? Colors.white70 : Colors.grey,
+                fontSize: 10,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: navy,
+        foregroundColor: Colors.white,
+        title: Row(
+          children: [
+            CircleAvatar(
+              backgroundColor: Colors.white,
+              child: Text(
+                widget.receiverName.isNotEmpty
+                    ? widget.receiverName[0].toUpperCase()
+                    : '?',
+                style: const TextStyle(color: navy),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                widget.receiverName,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: messages
+                  .orderBy('createdAt', descending: true)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text('Erreur de chargement des messages.'),
+                  );
+                }
+
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(),
+                  );
+                }
+
+                final docs = snapshot.data!.docs;
+
+                if (docs.isEmpty) {
+                  return const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_outline,
+                          size: 55,
+                          color: blue,
+                        ),
+                        SizedBox(height: 12),
+                        Text(
+                          'Commencez votre conversation !',
+                          style: TextStyle(color: navy),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                return ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  itemCount: docs.length,
+                  itemBuilder: (context, index) {
+                    return buildMessage(docs[index].data());
+                  },
+                );
+              },
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 15),
+            color: Colors.white,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: messageController,
+                    minLines: 1,
+                    maxLines: 5,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(
+                      hintText: 'Écrire un message...',
+                      filled: true,
+                      fillColor: pale,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(25),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    onSubmitted: (_) => sendMessage(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                CircleAvatar(
+                  backgroundColor: blue,
+                  child: IconButton(
+                    onPressed: sending ? null : sendMessage,
+                    icon: sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.send,
+                            color: Colors.white,
+                          ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
