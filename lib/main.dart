@@ -6,12 +6,51 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'firebase_options.dart';
 
+final GlobalKey<ScaffoldMessengerState> messengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
+// ======================================
+// INITIALISATION
+// ======================================
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  // Réception des notifications lorsque DuoChat est ouvert.
+  FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+    final title = message.notification?.title ?? 'DuoChat';
+    final body = message.notification?.body ?? '';
+
+    if (body.isNotEmpty) {
+      messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Text(body),
+            ],
+          ),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    }
+  });
+
+  // L'utilisateur a ouvert l'application en touchant une notification.
+  FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+    debugPrint('Notification ouverte : ${message.data}');
+  });
 
   runApp(const DuoChatApp());
 }
@@ -21,7 +60,7 @@ const blue = Color(0xFF1769AA);
 const pale = Color(0xFFEAF2FB);
 
 // ======================================
-// NOTIFICATIONS FIREBASE
+// ENREGISTREMENT DES NOTIFICATIONS
 // ======================================
 
 Future<void> registerNotifications(String uid) async {
@@ -42,7 +81,10 @@ Future<void> registerNotifications(String uid) async {
 
     final token = await messaging.getToken();
 
-    if (token == null) return;
+    if (token == null) {
+      debugPrint('Aucun jeton FCM disponible.');
+      return;
+    }
 
     final devices = FirebaseFirestore.instance
         .collection('users')
@@ -55,13 +97,17 @@ Future<void> registerNotifications(String uid) async {
     });
 
     messaging.onTokenRefresh.listen((newToken) async {
-      await devices.doc(newToken).set({
-        'token': newToken,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+      try {
+        await devices.doc(newToken).set({
+          'token': newToken,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (e) {
+        debugPrint('Erreur renouvellement FCM : $e');
+      }
     });
 
-    debugPrint('Notifications configurées.');
+    debugPrint('Téléphone enregistré pour les notifications.');
   } catch (e) {
     debugPrint('Erreur notifications : $e');
   }
@@ -78,6 +124,7 @@ class DuoChatApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: messengerKey,
       title: 'DuoChat',
       theme: ThemeData(
         useMaterial3: true,
@@ -118,7 +165,7 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 
   void showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
+    messengerKey.currentState?.showSnackBar(
       SnackBar(content: Text(message)),
     );
   }
@@ -708,7 +755,7 @@ class _ChatPageState extends State<ChatPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messengerKey.currentState?.showSnackBar(
           SnackBar(
             content: Text(
               'Erreur de création de discussion : $e',
@@ -752,7 +799,7 @@ class _ChatPageState extends State<ChatPage> {
       if (mounted) {
         messageController.text = text;
 
-        ScaffoldMessenger.of(context).showSnackBar(
+        messengerKey.currentState?.showSnackBar(
           SnackBar(
             content: Text('Envoi impossible : $e'),
           ),
