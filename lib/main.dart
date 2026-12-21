@@ -504,11 +504,13 @@ class _ChatPageState extends State<ChatPage> {
 
   String? recordedPath;
   int recordedDuration = 0;
+  int liveRecordingSeconds = 0;
 
   String? playingAudioId;
   int playbackGeneration = 0;
 
   final Stopwatch stopwatch = Stopwatch();
+  Timer? recordingTimer;
 
   @override
   void initState() {
@@ -602,6 +604,9 @@ class _ChatPageState extends State<ChatPage> {
         ..reset()
         ..start();
 
+      recordingTimer?.cancel();
+      liveRecordingSeconds = 0;
+
       if (mounted) {
         setState(() {
           recording = true;
@@ -609,6 +614,17 @@ class _ChatPageState extends State<ChatPage> {
           recordedDuration = 0;
         });
       }
+
+      recordingTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) {
+          if (mounted && recording) {
+            setState(() {
+              liveRecordingSeconds = stopwatch.elapsed.inSeconds;
+            });
+          }
+        },
+      );
     } catch (e) {
       showMessage('Erreur microphone : $e');
     }
@@ -618,6 +634,7 @@ class _ChatPageState extends State<ChatPage> {
     try {
       final path = await recorder.stop();
       stopwatch.stop();
+      recordingTimer?.cancel();
 
       if (!mounted) return;
 
@@ -638,7 +655,6 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  // Arrête l'enregistrement et envoie immédiatement le vocal.
   Future<void> sendRecordingDirectly() async {
     if (!recording || sending || finalizingRecording) return;
 
@@ -649,6 +665,7 @@ class _ChatPageState extends State<ChatPage> {
     try {
       final path = await recorder.stop();
       stopwatch.stop();
+      recordingTimer?.cancel();
 
       if (path == null) {
         if (mounted) {
@@ -841,6 +858,7 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     playbackGeneration++;
+    recordingTimer?.cancel();
     messageController.dispose();
     recorder.dispose();
     player.dispose();
@@ -1037,36 +1055,104 @@ class _ChatPageState extends State<ChatPage> {
 
           Container(
             color: Colors.white,
-            padding: const EdgeInsets.all(8),
-            child: Row(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: 10,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  onPressed: sending || finalizingRecording
-                      ? null
-                      : recording
-                          ? sendRecordingDirectly
-                          : startRecording,
-                  icon: Icon(
-                    recording ? Icons.send : Icons.mic,
-                    color: recording ? Colors.green : blue,
-                    size: 30,
-                  ),
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: messageController,
-                    minLines: 1,
-                    maxLines: 4,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => sendText(),
-                    decoration: const InputDecoration(
-                      hintText: 'Écrire un message...',
+                if (recording)
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      bottom: 8,
+                      left: 12,
+                      right: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.circle,
+                          color: Colors.red,
+                          size: 12,
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Enregistrement en cours...',
+                          style: TextStyle(
+                            color: Colors.red,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${(liveRecordingSeconds ~/ 60).toString().padLeft(2, '0')}:${(liveRecordingSeconds % 60).toString().padLeft(2, '0')}',
+                          style: const TextStyle(
+                            color: navy,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                IconButton(
-                  onPressed: sending ? null : sendText,
-                  icon: const Icon(Icons.send, color: blue),
+
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: messageController,
+                        enabled: !recording && !finalizingRecording,
+                        minLines: 1,
+                        maxLines: 4,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => sendText(),
+                        decoration: InputDecoration(
+                          hintText: recording
+                              ? 'Enregistrement en cours...'
+                              : 'Écrire un message...',
+                          border: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    IconButton(
+                      onPressed: sending || recording || !chatReady
+                          ? null
+                          : sendText,
+                      icon: sending
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.send,
+                              color: blue,
+                              size: 30,
+                            ),
+                    ),
+
+                    IconButton(
+                      onPressed: sending || finalizingRecording
+                          ? null
+                          : recording
+                              ? sendRecordingDirectly
+                              : startRecording,
+                      icon: Icon(
+                        recording
+                            ? Icons.stop_circle
+                            : Icons.mic,
+                        color: recording ? Colors.red : blue,
+                        size: 32,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
