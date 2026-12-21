@@ -11,6 +11,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+    
+  image_picker: ^1.1.2
 
   cupertino_icons: ^1.0.8
 
