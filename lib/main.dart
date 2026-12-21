@@ -500,14 +500,12 @@ class _ChatPageState extends State<ChatPage> {
   bool chatReady = false;
   bool sending = false;
   bool recording = false;
+  bool finalizingRecording = false;
 
   String? recordedPath;
   int recordedDuration = 0;
 
-  // Identifie précisément le vocal actuellement en lecture.
   String? playingAudioId;
-
-  // Empêche un ancien téléchargement de démarrer après un autre vocal.
   int playbackGeneration = 0;
 
   final Stopwatch stopwatch = Stopwatch();
@@ -582,6 +580,8 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> startRecording() async {
+    if (sending || finalizingRecording || !chatReady) return;
+
     try {
       final permission = await recorder.hasPermission();
 
@@ -635,6 +635,55 @@ class _ChatPageState extends State<ChatPage> {
         setState(() => recording = false);
       }
       showMessage('Erreur : $e');
+    }
+  }
+
+  // Arrête l'enregistrement et envoie immédiatement le vocal.
+  Future<void> sendRecordingDirectly() async {
+    if (!recording || sending || finalizingRecording) return;
+
+    setState(() {
+      finalizingRecording = true;
+    });
+
+    try {
+      final path = await recorder.stop();
+      stopwatch.stop();
+
+      if (path == null) {
+        if (mounted) {
+          setState(() {
+            recording = false;
+          });
+        }
+
+        showMessage('Aucun enregistrement trouvé.');
+        return;
+      }
+
+      if (mounted) {
+        setState(() {
+          recording = false;
+          recordedPath = path;
+          recordedDuration = stopwatch.elapsed.inSeconds;
+        });
+      }
+
+      await sendVoice();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          recording = false;
+        });
+      }
+
+      showMessage('Erreur lors de l’envoi du vocal : $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          finalizingRecording = false;
+        });
+      }
     }
   }
 
@@ -715,7 +764,6 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> playRemoteVoice(String storagePath) async {
     final playbackId = 'remote:$storagePath';
 
-    // Si ce vocal est déjà en lecture, on l'arrête.
     if (playingAudioId == playbackId) {
       await stopPlayback();
       return;
@@ -731,6 +779,7 @@ class _ChatPageState extends State<ChatPage> {
       setState(() => playingAudioId = playbackId);
 
       final user = FirebaseAuth.instance.currentUser;
+
       if (user == null) {
         throw Exception('Utilisateur non connecté.');
       }
@@ -741,7 +790,6 @@ class _ChatPageState extends State<ChatPage> {
           .from(voiceBucket)
           .download(storagePath);
 
-      // Si un autre vocal a été choisi entre-temps, on abandonne celui-ci.
       if (!mounted || requestId != playbackGeneration) return;
 
       final localPath =
@@ -993,10 +1041,14 @@ class _ChatPageState extends State<ChatPage> {
             child: Row(
               children: [
                 IconButton(
-                  onPressed: recording ? stopRecording : startRecording,
+                  onPressed: sending || finalizingRecording
+                      ? null
+                      : recording
+                          ? sendRecordingDirectly
+                          : startRecording,
                   icon: Icon(
-                    recording ? Icons.stop_circle : Icons.mic,
-                    color: recording ? Colors.red : blue,
+                    recording ? Icons.send : Icons.mic,
+                    color: recording ? Colors.green : blue,
                     size: 30,
                   ),
                 ),
