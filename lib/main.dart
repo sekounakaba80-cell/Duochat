@@ -852,7 +852,9 @@ class _ChatPageState extends State<ChatPage> {
       setState(() {
         recording = false;
         recordedPath = path;
-        recordedDuration = stopwatch.elapsed.inSeconds;
+        recordedDuration = stopwatch.elapsedMilliseconds == 0
+            ? 1
+            : (stopwatch.elapsedMilliseconds / 1000).ceil();
       });
 
       if (path != null) {
@@ -890,7 +892,9 @@ class _ChatPageState extends State<ChatPage> {
         setState(() {
           recording = false;
           recordedPath = path;
-          recordedDuration = stopwatch.elapsed.inSeconds;
+          recordedDuration = stopwatch.elapsedMilliseconds == 0
+              ? 1
+              : (stopwatch.elapsedMilliseconds / 1000).ceil();
         });
       }
 
@@ -943,7 +947,9 @@ class _ChatPageState extends State<ChatPage> {
         'receiverId': widget.receiverId,
         'type': 'audio',
         'audioPath': storagePath,
-        'durationSeconds': recordedDuration,
+        'durationSeconds': recordedDuration < 1 ? 1 : recordedDuration,
+        'deletedFor': [],
+        'isDeletedForEveryone': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -965,6 +971,110 @@ class _ChatPageState extends State<ChatPage> {
     } finally {
       if (mounted) setState(() => sending = false);
     }
+  }
+
+  // Supprimer uniquement dans la discussion de l'utilisateur actuel.
+  Future<void> deleteVoiceForMe(
+    DocumentReference<Map<String, dynamic>> messageRef,
+  ) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      await messageRef.update({
+        'deletedFor': FieldValue.arrayUnion([user.uid]),
+      });
+
+      if (mounted) {
+        showMessage('Message supprimé pour toi.');
+      }
+    } catch (e) {
+      showMessage('Impossible de supprimer ce message : $e');
+    }
+  }
+
+  // Masquer le message chez les deux participants.
+  // Seul l'expéditeur peut utiliser cette option.
+  Future<void> deleteVoiceForEveryone(
+    DocumentReference<Map<String, dynamic>> messageRef,
+  ) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      await messageRef.update({
+        'isDeletedForEveryone': true,
+        'deletedAt': FieldValue.serverTimestamp(),
+        'deletedBy': user.uid,
+        'text': '',
+        'audioPath': '',
+      });
+
+      if (mounted) {
+        showMessage('Message supprimé pour tout le monde.');
+      }
+    } catch (e) {
+      showMessage('Suppression impossible : $e');
+    }
+  }
+
+  Future<void> showVoiceDeleteOptions({
+    required DocumentReference<Map<String, dynamic>> messageRef,
+    required bool isMe,
+  }) async {
+    if (!mounted) return;
+
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(20),
+        ),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Options du message vocal',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17,
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_outline,
+                  color: blue,
+                ),
+                title: const Text('Supprimer pour moi'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  deleteVoiceForMe(messageRef);
+                },
+              ),
+              if (isMe)
+                ListTile(
+                  leading: const Icon(
+                    Icons.delete_forever,
+                    color: Colors.red,
+                  ),
+                  title: const Text('Supprimer pour tout le monde'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    deleteVoiceForEveryone(messageRef);
+                  },
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> stopPlayback() async {
@@ -1129,7 +1239,8 @@ class _ChatPageState extends State<ChatPage> {
                         padding: const EdgeInsets.all(12),
                         itemCount: messages.length,
                         itemBuilder: (context, index) {
-                          final data = messages[index].data();
+                          final messageDoc = messages[index];
+                          final data = messageDoc.data();
 
                           final isMe = data['senderId'] == currentId;
                           final type = data['type'] ?? 'text';
@@ -1137,8 +1248,20 @@ class _ChatPageState extends State<ChatPage> {
                           final audioPath =
                               (data['audioPath'] ?? '').toString();
 
+                          final deletedFor = data['deletedFor'] is List
+                              ? List<String>.from(data['deletedFor'])
+                              : <String>[];
+
+                          final deletedForEveryone =
+                              data['isDeletedForEveryone'] == true;
+
+                          if (deletedFor.contains(currentId) ||
+                              deletedForEveryone) {
+                            return const SizedBox.shrink();
+                          }
+
                           final duration =
-                              (data['durationSeconds'] as num?)?.toInt() ?? 0;
+                              (data['durationSeconds'] as num?)?.toInt() ?? 1;
 
                           final timestamp = data['createdAt'];
                           String time = '';
@@ -1157,59 +1280,71 @@ class _ChatPageState extends State<ChatPage> {
                             alignment: isMe
                                 ? Alignment.centerRight
                                 : Alignment.centerLeft,
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(vertical: 5),
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: isMe ? blue : Colors.white,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  if (type == 'audio' &&
-                                      audioPath.isNotEmpty)
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        IconButton(
-                                          onPressed: () {
-                                            playRemoteVoice(audioPath);
-                                          },
-                                          icon: Icon(
-                                            isThisAudioPlaying
-                                                ? Icons.stop_circle
-                                                : Icons.play_circle_fill,
-                                            color: isMe ? Colors.white : blue,
-                                            size: 32,
+                            child: GestureDetector(
+                              onLongPress: type == 'audio'
+                                  ? () {
+                                      showVoiceDeleteOptions(
+                                        messageRef: messageDoc.reference,
+                                        isMe: isMe,
+                                      );
+                                    }
+                                  : null,
+                              child: Container(
+                                margin: const EdgeInsets.symmetric(vertical: 5),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: isMe ? blue : Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    if (type == 'audio' &&
+                                        audioPath.isNotEmpty)
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            onPressed: () {
+                                              playRemoteVoice(audioPath);
+                                            },
+                                            icon: Icon(
+                                              isThisAudioPlaying
+                                                  ? Icons.stop_circle
+                                                  : Icons.play_circle_fill,
+                                              color:
+                                                  isMe ? Colors.white : blue,
+                                              size: 32,
+                                            ),
                                           ),
-                                        ),
-                                        Text(
-                                          'Message vocal ${duration}s',
-                                          style: TextStyle(
-                                            color: isMe ? Colors.white : navy,
+                                          Text(
+                                            'Message vocal ${duration < 1 ? 1 : duration}s',
+                                            style: TextStyle(
+                                              color:
+                                                  isMe ? Colors.white : navy,
+                                            ),
                                           ),
+                                        ],
+                                      )
+                                    else
+                                      Text(
+                                        text,
+                                        style: TextStyle(
+                                          color: isMe ? Colors.white : navy,
+                                          fontSize: 16,
                                         ),
-                                      ],
-                                    )
-                                  else
+                                      ),
                                     Text(
-                                      text,
+                                      time,
                                       style: TextStyle(
-                                        color: isMe ? Colors.white : navy,
-                                        fontSize: 16,
+                                        color: isMe
+                                            ? Colors.white70
+                                            : Colors.grey,
+                                        fontSize: 11,
                                       ),
                                     ),
-                                  Text(
-                                    time,
-                                    style: TextStyle(
-                                      color: isMe
-                                          ? Colors.white70
-                                          : Colors.grey,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           );
