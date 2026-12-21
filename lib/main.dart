@@ -561,13 +561,13 @@ class _HomePageState extends State<HomePage> {
               continue;
             }
 
-            final data = change.doc.data();
+            final Map<String, dynamic>? data = change.doc.data();
 
-            final senderId =
-                (data['senderId'] ?? '').toString();
+if (data == null) continue;
 
-            final messageText =
-                (data['text'] ?? '').toString();
+final senderId = (data['senderId'] ?? '').toString();
+
+final messageText = (data['text'] ?? '').toString();
 
             if (senderId.isEmpty ||
                 senderId == currentUser.uid ||
