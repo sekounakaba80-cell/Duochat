@@ -1,13 +1,20 @@
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+
 import 'firebase_options.dart';
 
 final GlobalKey<ScaffoldMessengerState> messengerKey =
     GlobalKey<ScaffoldMessengerState>();
+
+const navy = Color(0xFF102E50);
+const blue = Color(0xFF1769AA);
+const pale = Color(0xFFEAF2FB);
 
 // ======================================
 // INITIALISATION
@@ -20,7 +27,6 @@ void main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  // Réception des notifications lorsque DuoChat est ouvert.
   FirebaseMessaging.onMessage.listen((RemoteMessage message) {
     final title = message.notification?.title ?? 'DuoChat';
     final body = message.notification?.body ?? '';
@@ -28,6 +34,7 @@ void main() async {
     if (body.isNotEmpty) {
       messengerKey.currentState?.showSnackBar(
         SnackBar(
+          duration: const Duration(seconds: 5),
           content: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -41,26 +48,20 @@ void main() async {
               Text(body),
             ],
           ),
-          duration: const Duration(seconds: 5),
         ),
       );
     }
   });
 
-  // L'utilisateur a ouvert l'application en touchant une notification.
-  FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+  FirebaseMessaging.onMessageOpenedApp.listen((message) {
     debugPrint('Notification ouverte : ${message.data}');
   });
 
   runApp(const DuoChatApp());
 }
 
-const navy = Color(0xFF102E50);
-const blue = Color(0xFF1769AA);
-const pale = Color(0xFFEAF2FB);
-
 // ======================================
-// ENREGISTREMENT DES NOTIFICATIONS
+// ENREGISTREMENT FCM
 // ======================================
 
 Future<void> registerNotifications(String uid) async {
@@ -137,7 +138,7 @@ class DuoChatApp extends StatelessWidget {
 }
 
 // ======================================
-// PAGE CONNEXION ET INSCRIPTION
+// CONNEXION ET INSCRIPTION
 // ======================================
 
 class WelcomePage extends StatefulWidget {
@@ -186,9 +187,7 @@ class _WelcomePageState extends State<WelcomePage> {
     }
 
     if (password.length < 6) {
-      showMessage(
-        'Le mot de passe doit contenir au moins 6 caractères.',
-      );
+      showMessage('Le mot de passe doit contenir au moins 6 caractères.');
       return;
     }
 
@@ -251,7 +250,6 @@ class _WelcomePageState extends State<WelcomePage> {
           builder: (_) => const HomePage(),
         ),
       );
-
     } on FirebaseAuthException catch (e) {
       String message;
 
@@ -278,7 +276,6 @@ class _WelcomePageState extends State<WelcomePage> {
       }
 
       if (mounted) showMessage(message);
-
     } catch (e) {
       if (mounted) {
         showMessage('Erreur Firebase : $e');
@@ -501,7 +498,7 @@ class _WelcomePageState extends State<WelcomePage> {
 }
 
 // ======================================
-// PAGE PRINCIPALE : UTILISATEURS
+// PAGE PRINCIPALE ET ALERTES GLOBALES
 // ======================================
 
 class HomePage extends StatefulWidget {
@@ -516,9 +513,138 @@ class _HomePageState extends State<HomePage> {
 
   String search = '';
 
+  StreamSubscription? chatsSubscription;
+
+  final Map<String, StreamSubscription> messageSubscriptions = {};
+
+  final Set<String> initializedChats = {};
+
+  @override
+  void initState() {
+    super.initState();
+    listenToIncomingMessages();
+  }
+
+  void listenToIncomingMessages() {
+    final currentUser = FirebaseAuth.instance.currentUser;
+
+    if (currentUser == null) return;
+
+    chatsSubscription = FirebaseFirestore.instance
+        .collection('chats')
+        .where(
+          'participants',
+          arrayContains: currentUser.uid,
+        )
+        .snapshots()
+        .listen((snapshot) {
+      for (final chat in snapshot.docs) {
+        if (messageSubscriptions.containsKey(chat.id)) {
+          continue;
+        }
+
+        final subscription = chat.reference
+            .collection('messages')
+            .where(
+              'receiverId',
+              isEqualTo: currentUser.uid,
+            )
+            .snapshots()
+            .listen((messagesSnapshot) {
+          if (!initializedChats.contains(chat.id)) {
+            initializedChats.add(chat.id);
+            return;
+          }
+
+          for (final change in messagesSnapshot.docChanges) {
+            if (change.type != DocumentChangeType.added) {
+              continue;
+            }
+
+            final data = change.doc.data();
+
+            final senderId =
+                (data['senderId'] ?? '').toString();
+
+            final messageText =
+                (data['text'] ?? '').toString();
+
+            if (senderId.isEmpty ||
+                senderId == currentUser.uid ||
+                messageText.isEmpty) {
+              continue;
+            }
+
+            showIncomingMessage(senderId, messageText);
+          }
+        }, onError: (error) {
+          debugPrint('Erreur écoute messages : $error');
+        });
+
+        messageSubscriptions[chat.id] = subscription;
+      }
+    }, onError: (error) {
+      debugPrint('Erreur écoute conversations : $error');
+    });
+  }
+
+  Future<void> showIncomingMessage(
+    String senderId,
+    String messageText,
+  ) async {
+    try {
+      final senderDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(senderId)
+          .get();
+
+      if (!mounted) return;
+
+      final senderName =
+          senderDoc.data()?['name'] ?? 'Utilisateur';
+
+      messengerKey.currentState?.hideCurrentSnackBar();
+
+      messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+          backgroundColor: navy,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Nouveau message de $senderName',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                messageText,
+                style: const TextStyle(color: Colors.white),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Erreur affichage notification : $e');
+    }
+  }
+
   @override
   void dispose() {
     searchController.dispose();
+
+    chatsSubscription?.cancel();
+
+    for (final subscription in messageSubscriptions.values) {
+      subscription.cancel();
+    }
+
     super.dispose();
   }
 
@@ -552,7 +678,6 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-
       body: Column(
         children: [
           Padding(
@@ -627,10 +752,7 @@ class _HomePageState extends State<HomePage> {
 
                 if (users.isEmpty) {
                   return const Center(
-                    child: Text(
-                      'Aucun utilisateur trouvé.',
-                      style: TextStyle(fontSize: 16),
-                    ),
+                    child: Text('Aucun utilisateur trouvé.'),
                   );
                 }
 
@@ -696,7 +818,7 @@ class _HomePageState extends State<HomePage> {
 }
 
 // ======================================
-// PAGE DES CONVERSATIONS PRIVÉES
+// CONVERSATION PRIVÉE
 // ======================================
 
 class ChatPage extends StatefulWidget {
@@ -757,9 +879,7 @@ class _ChatPageState extends State<ChatPage> {
       if (mounted) {
         messengerKey.currentState?.showSnackBar(
           SnackBar(
-            content: Text(
-              'Erreur de création de discussion : $e',
-            ),
+            content: Text('Erreur de discussion : $e'),
           ),
         );
       }
@@ -794,7 +914,6 @@ class _ChatPageState extends State<ChatPage> {
         'lastMessage': text,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-
     } catch (e) {
       if (mounted) {
         messageController.text = text;
@@ -830,7 +949,6 @@ class _ChatPageState extends State<ChatPage> {
         backgroundColor: navy,
         foregroundColor: Colors.white,
       ),
-
       body: Column(
         children: [
           Expanded(
@@ -920,9 +1038,7 @@ class _ChatPageState extends State<ChatPage> {
                                 vertical: 10,
                               ),
                               decoration: BoxDecoration(
-                                color: isMe
-                                    ? blue
-                                    : Colors.white,
+                                color: isMe ? blue : Colors.white,
                                 borderRadius:
                                     BorderRadius.circular(16),
                               ),
