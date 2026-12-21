@@ -1,3 +1,4 @@
+
 import 'dart:async';
 import 'dart:io';
 
@@ -19,8 +20,7 @@ const blue = Color(0xFF1769AA);
 const pale = Color(0xFFEAF2FB);
 
 const supabaseUrl = 'https://mfygzqwtgqczmvgmcasw.supabase.co';
-const supabaseKey =
-    'sb_publishable_bfCwkE9tTZRbBoecCKfS4A_Cr2ErrUy';
+const supabaseKey = 'sb_publishable_bfCwkE9tTZRbBoecCKfS4A_Cr2ErrUy';
 const voiceBucket = 'voice-messages';
 
 Future<void> main() async {
@@ -41,6 +41,7 @@ Future<void> main() async {
   FirebaseMessaging.onMessage.listen((message) {
     final title = message.notification?.title ?? 'DuoChat';
     final body = message.notification?.body ?? '';
+
     if (body.isNotEmpty) {
       messengerKey.currentState?.showSnackBar(
         SnackBar(content: Text('$title\n$body')),
@@ -74,10 +75,14 @@ Future<void> registerNotifications(String uid) async {
     });
 
     messaging.onTokenRefresh.listen((newToken) async {
-      await devices.doc(newToken).set({
-        'token': newToken,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+      try {
+        await devices.doc(newToken).set({
+          'token': newToken,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (e) {
+        debugPrint('Erreur renouvellement FCM : $e');
+      }
     });
   } catch (e) {
     debugPrint('Erreur notifications : $e');
@@ -119,7 +124,7 @@ class _WelcomePageState extends State<WelcomePage> {
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
 
-  void message(String text) {
+  void showMessage(String text) {
     messengerKey.currentState?.showSnackBar(
       SnackBar(content: Text(text)),
     );
@@ -139,17 +144,17 @@ class _WelcomePageState extends State<WelcomePage> {
     final password = passwordController.text;
 
     if (isRegister && name.isEmpty) {
-      message('Entre ton nom.');
+      showMessage('Entre ton nom.');
       return;
     }
 
     if (email.isEmpty || !email.contains('@')) {
-      message('Entre une adresse e-mail valide.');
+      showMessage('Entre une adresse e-mail valide.');
       return;
     }
 
     if (password.length < 6) {
-      message('Le mot de passe doit contenir au moins 6 caractères.');
+      showMessage('Le mot de passe doit contenir au moins 6 caractères.');
       return;
     }
 
@@ -159,8 +164,8 @@ class _WelcomePageState extends State<WelcomePage> {
       UserCredential credential;
 
       if (isRegister) {
-        credential = await FirebaseAuth.instance
-            .createUserWithEmailAndPassword(
+        credential =
+            await FirebaseAuth.instance.createUserWithEmailAndPassword(
           email: email,
           password: password,
         );
@@ -210,9 +215,9 @@ class _WelcomePageState extends State<WelcomePage> {
         MaterialPageRoute(builder: (_) => const HomePage()),
       );
     } on FirebaseAuthException catch (e) {
-      message(e.message ?? 'Erreur de connexion.');
+      showMessage(e.message ?? 'Erreur de connexion.');
     } catch (e) {
-      message('Erreur : $e');
+      showMessage('Erreur : $e');
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -495,10 +500,16 @@ class _ChatPageState extends State<ChatPage> {
   bool chatReady = false;
   bool sending = false;
   bool recording = false;
-  bool playing = false;
 
   String? recordedPath;
   int recordedDuration = 0;
+
+  // Identifie précisément le vocal actuellement en lecture.
+  String? playingAudioId;
+
+  // Empêche un ancien téléchargement de démarrer après un autre vocal.
+  int playbackGeneration = 0;
+
   final Stopwatch stopwatch = Stopwatch();
 
   @override
@@ -515,8 +526,16 @@ class _ChatPageState extends State<ChatPage> {
     prepareChat(participants);
 
     player.onPlayerComplete.listen((_) {
-      if (mounted) setState(() => playing = false);
+      if (mounted) {
+        setState(() => playingAudioId = null);
+      }
     });
+  }
+
+  void showMessage(String text) {
+    messengerKey.currentState?.showSnackBar(
+      SnackBar(content: Text(text)),
+    );
   }
 
   Future<void> prepareChat(List<String> participants) async {
@@ -530,12 +549,6 @@ class _ChatPageState extends State<ChatPage> {
     } catch (e) {
       showMessage('Erreur de discussion : $e');
     }
-  }
-
-  void showMessage(String text) {
-    messengerKey.currentState?.showSnackBar(
-      SnackBar(content: Text(text)),
-    );
   }
 
   Future<void> sendText() async {
@@ -593,6 +606,7 @@ class _ChatPageState extends State<ChatPage> {
         setState(() {
           recording = true;
           recordedPath = null;
+          recordedDuration = 0;
         });
       }
     } catch (e) {
@@ -617,6 +631,9 @@ class _ChatPageState extends State<ChatPage> {
         showMessage('Enregistrement terminé.');
       }
     } catch (e) {
+      if (mounted) {
+        setState(() => recording = false);
+      }
       showMessage('Erreur : $e');
     }
   }
@@ -681,10 +698,42 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  Future<void> playRemoteVoice(String storagePath) async {
+  Future<void> stopPlayback() async {
+    playbackGeneration++;
+
     try {
+      await player.stop();
+    } catch (e) {
+      debugPrint('Erreur arrêt audio : $e');
+    }
+
+    if (mounted) {
+      setState(() => playingAudioId = null);
+    }
+  }
+
+  Future<void> playRemoteVoice(String storagePath) async {
+    final playbackId = 'remote:$storagePath';
+
+    // Si ce vocal est déjà en lecture, on l'arrête.
+    if (playingAudioId == playbackId) {
+      await stopPlayback();
+      return;
+    }
+
+    final requestId = ++playbackGeneration;
+
+    try {
+      await player.stop();
+
+      if (!mounted || requestId != playbackGeneration) return;
+
+      setState(() => playingAudioId = playbackId);
+
       final user = FirebaseAuth.instance.currentUser;
-      if (user == null) return;
+      if (user == null) {
+        throw Exception('Utilisateur non connecté.');
+      }
 
       await user.getIdToken(true);
 
@@ -692,42 +741,58 @@ class _ChatPageState extends State<ChatPage> {
           .from(voiceBucket)
           .download(storagePath);
 
+      // Si un autre vocal a été choisi entre-temps, on abandonne celui-ci.
+      if (!mounted || requestId != playbackGeneration) return;
+
       final localPath =
           '${Directory.systemTemp.path}/duochat_received_${DateTime.now().microsecondsSinceEpoch}.m4a';
 
       final file = File(localPath);
       await file.writeAsBytes(bytes, flush: true);
 
-      await player.stop();
-
-      if (mounted) setState(() => playing = true);
+      if (!mounted || requestId != playbackGeneration) return;
 
       await player.play(DeviceFileSource(localPath));
     } catch (e) {
-      if (mounted) setState(() => playing = false);
-      showMessage('Lecture impossible : $e');
+      if (mounted && requestId == playbackGeneration) {
+        setState(() => playingAudioId = null);
+        showMessage('Lecture impossible : $e');
+      }
     }
   }
 
   Future<void> playLocalVoice() async {
-    if (recordedPath == null) return;
+    final path = recordedPath;
+    if (path == null) return;
+
+    final playbackId = 'local:$path';
+
+    if (playingAudioId == playbackId) {
+      await stopPlayback();
+      return;
+    }
+
+    final requestId = ++playbackGeneration;
 
     try {
       await player.stop();
-      setState(() => playing = true);
-      await player.play(DeviceFileSource(recordedPath!));
-    } catch (e) {
-      showMessage('Lecture impossible : $e');
-    }
-  }
 
-  Future<void> stopPlayback() async {
-    await player.stop();
-    if (mounted) setState(() => playing = false);
+      if (!mounted || requestId != playbackGeneration) return;
+
+      setState(() => playingAudioId = playbackId);
+
+      await player.play(DeviceFileSource(path));
+    } catch (e) {
+      if (mounted && requestId == playbackGeneration) {
+        setState(() => playingAudioId = null);
+        showMessage('Lecture impossible : $e');
+      }
+    }
   }
 
   @override
   void dispose() {
+    playbackGeneration++;
     messageController.dispose();
     recorder.dispose();
     player.dispose();
@@ -781,11 +846,13 @@ class _ChatPageState extends State<ChatPage> {
                         itemCount: messages.length,
                         itemBuilder: (context, index) {
                           final data = messages[index].data();
+
                           final isMe = data['senderId'] == currentId;
                           final type = data['type'] ?? 'text';
                           final text = (data['text'] ?? '').toString();
                           final audioPath =
                               (data['audioPath'] ?? '').toString();
+
                           final duration =
                               (data['durationSeconds'] as num?)?.toInt() ?? 0;
 
@@ -797,6 +864,10 @@ class _ChatPageState extends State<ChatPage> {
                             time =
                                 '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
                           }
+
+                          final playbackId = 'remote:$audioPath';
+                          final isThisAudioPlaying =
+                              playingAudioId == playbackId;
 
                           return Align(
                             alignment: isMe
@@ -818,11 +889,11 @@ class _ChatPageState extends State<ChatPage> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         IconButton(
-                                          onPressed: playing
-                                              ? stopPlayback
-                                              : () => playRemoteVoice(audioPath),
+                                          onPressed: () {
+                                            playRemoteVoice(audioPath);
+                                          },
                                           icon: Icon(
-                                            playing
+                                            isThisAudioPlaying
                                                 ? Icons.stop_circle
                                                 : Icons.play_circle_fill,
                                             color: isMe ? Colors.white : blue,
@@ -832,9 +903,7 @@ class _ChatPageState extends State<ChatPage> {
                                         Text(
                                           'Message vocal ${duration}s',
                                           style: TextStyle(
-                                            color: isMe
-                                                ? Colors.white
-                                                : navy,
+                                            color: isMe ? Colors.white : navy,
                                           ),
                                         ),
                                       ],
@@ -865,6 +934,7 @@ class _ChatPageState extends State<ChatPage> {
                     },
                   ),
           ),
+
           if (recordedPath != null)
             Container(
               margin: const EdgeInsets.all(8),
@@ -879,9 +949,13 @@ class _ChatPageState extends State<ChatPage> {
                     child: Text('Mon enregistrement vocal'),
                   ),
                   IconButton(
-                    onPressed: playing ? stopPlayback : playLocalVoice,
+                    onPressed: () {
+                      playLocalVoice();
+                    },
                     icon: Icon(
-                      playing ? Icons.stop : Icons.play_arrow,
+                      playingAudioId == 'local:$recordedPath'
+                          ? Icons.stop
+                          : Icons.play_arrow,
                       color: blue,
                     ),
                   ),
@@ -892,11 +966,17 @@ class _ChatPageState extends State<ChatPage> {
                         : const Icon(Icons.send, color: blue),
                   ),
                   IconButton(
-                    onPressed: () {
-                      setState(() {
-                        recordedPath = null;
-                        recordedDuration = 0;
-                      });
+                    onPressed: () async {
+                      if (playingAudioId == 'local:$recordedPath') {
+                        await stopPlayback();
+                      }
+
+                      if (mounted) {
+                        setState(() {
+                          recordedPath = null;
+                          recordedDuration = 0;
+                        });
+                      }
                     },
                     icon: const Icon(
                       Icons.delete_outline,
@@ -906,6 +986,7 @@ class _ChatPageState extends State<ChatPage> {
                 ],
               ),
             ),
+
           Container(
             color: Colors.white,
             padding: const EdgeInsets.all(8),
