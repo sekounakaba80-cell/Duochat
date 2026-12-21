@@ -23,6 +23,10 @@ jobs:
       - name: Creer le projet Android
         run: flutter create --platforms=android --org com.duochat .
 
+      - name: Autoriser le microphone
+        run: |
+          sed -i '/<manifest/a\    <uses-permission android:name="android.permission.RECORD_AUDIO" />' android/app/src/main/AndroidManifest.xml
+
       - name: Installer les dependances
         run: flutter pub get
 
