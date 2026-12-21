@@ -461,7 +461,9 @@ class _HomePageState extends State<HomePage> {
 
           for (final change in messagesSnapshot.docChanges) {
             if (change.type != DocumentChangeType.added) continue;
-            final data = change.doc.data();
+            final Map<String, dynamic>? data = change.doc.data();
+            if (data == null) continue;
+
             final senderId = (data['senderId'] ?? '').toString();
             final messageText = (data['text'] ?? '').toString();
             if (senderId.isEmpty ||
