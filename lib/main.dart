@@ -1,6 +1,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -10,6 +11,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:record/record.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'firebase_options.dart';
 
@@ -21,7 +23,11 @@ const pale = Color(0xFFEAF2FB);
 
 const supabaseUrl = 'https://mfygzqwtgqczmvgmcasw.supabase.co';
 const supabaseKey = 'sb_publishable_bfCwkE9tTZRbBoecCKfS4A_Cr2ErrUy';
+
 const voiceBucket = 'voice-messages';
+const profileBucket = 'profile-photos';
+
+final Map<String, Future<Uint8List>?> profileImageCache = {};
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -89,6 +95,79 @@ Future<void> registerNotifications(String uid) async {
   }
 }
 
+// =====================================================
+// PHOTO DE PROFIL
+// =====================================================
+
+Future<Uint8List> downloadProfilePhoto(String path) {
+  return profileImageCache.putIfAbsent(
+    path,
+    () => Supabase.instance.client.storage
+        .from(profileBucket)
+        .download(path),
+  )!;
+}
+
+class ProfileAvatar extends StatelessWidget {
+  final String? photoPath;
+  final String name;
+  final double radius;
+
+  const ProfileAvatar({
+    super.key,
+    required this.photoPath,
+    required this.name,
+    this.radius = 25,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final path = photoPath;
+
+    if (path == null || path.isEmpty) {
+      return CircleAvatar(
+        radius: radius,
+        backgroundColor: blue,
+        child: Text(
+          name.isEmpty ? '?' : name[0].toUpperCase(),
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      );
+    }
+
+    return FutureBuilder<Uint8List>(
+      future: downloadProfilePhoto(path),
+      builder: (context, snapshot) {
+        if (snapshot.hasData) {
+          return CircleAvatar(
+            radius: radius,
+            backgroundColor: blue,
+            backgroundImage: MemoryImage(snapshot.data!),
+          );
+        }
+
+        return CircleAvatar(
+          radius: radius,
+          backgroundColor: blue,
+          child: snapshot.hasError
+              ? const Icon(Icons.person, color: Colors.white)
+              : const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 2,
+                  ),
+                ),
+        );
+      },
+    );
+  }
+}
+
 class DuoChatApp extends StatelessWidget {
   const DuoChatApp({super.key});
 
@@ -107,6 +186,10 @@ class DuoChatApp extends StatelessWidget {
     );
   }
 }
+
+// =====================================================
+// CONNEXION ET INSCRIPTION
+// =====================================================
 
 class WelcomePage extends StatefulWidget {
   const WelcomePage({super.key});
@@ -178,7 +261,7 @@ class _WelcomePageState extends State<WelcomePage> {
             .set({
           'name': name,
           'email': email,
-          'photoUrl': '',
+          'photoPath': '',
           'isOnline': false,
           'createdAt': FieldValue.serverTimestamp(),
         });
@@ -197,7 +280,6 @@ class _WelcomePageState extends State<WelcomePage> {
             .set({
           'name': user.displayName ?? 'Utilisateur',
           'email': user.email ?? email,
-          'photoUrl': '',
         }, SetOptions(merge: true));
       }
 
@@ -319,6 +401,10 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 }
 
+// =====================================================
+// ACCUEIL ET UTILISATEURS
+// =====================================================
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -328,10 +414,81 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final searchController = TextEditingController();
+  final imagePicker = ImagePicker();
+
   String search = '';
+  bool uploadingPhoto = false;
+
+  void showMessage(String text) {
+    messengerKey.currentState?.showSnackBar(
+      SnackBar(content: Text(text)),
+    );
+  }
+
+  Future<void> chooseProfilePhoto() async {
+    if (uploadingPhoto) return;
+
+    try {
+      final picked = await imagePicker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 75,
+        maxWidth: 900,
+        maxHeight: 900,
+      );
+
+      if (picked == null) return;
+
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+
+      setState(() => uploadingPhoto = true);
+
+      await user.getIdToken(true);
+
+      final extension =
+          picked.name.contains('.') ? picked.name.split('.').last : 'jpg';
+
+      final storagePath =
+          '${user.uid}/${DateTime.now().millisecondsSinceEpoch}.$extension';
+
+      final contentType = extension.toLowerCase() == 'png'
+          ? 'image/png'
+          : 'image/jpeg';
+
+      await Supabase.instance.client.storage
+          .from(profileBucket)
+          .upload(
+            storagePath,
+            File(picked.path),
+            fileOptions: FileOptions(
+              contentType: contentType,
+            ),
+          );
+
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .set({
+        'photoPath': storagePath,
+        'photoUpdatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      profileImageCache.remove(storagePath);
+
+      showMessage('Photo de profil mise à jour !');
+    } catch (e) {
+      showMessage('Erreur photo : $e');
+    } finally {
+      if (mounted) {
+        setState(() => uploadingPhoto = false);
+      }
+    }
+  }
 
   Future<void> logout() async {
     await FirebaseAuth.instance.signOut();
+
+    profileImageCache.clear();
 
     if (!mounted) return;
 
@@ -354,10 +511,58 @@ class _HomePageState extends State<HomePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('DuoChat'),
         backgroundColor: navy,
         foregroundColor: Colors.white,
+        title: const Text('DuoChat'),
         actions: [
+          if (currentUser != null)
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance
+                  .collection('users')
+                  .doc(currentUser.uid)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                final data = snapshot.data?.data() ?? {};
+
+                return GestureDetector(
+                  onTap: chooseProfilePhoto,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Stack(
+                      alignment: Alignment.bottomRight,
+                      children: [
+                        ProfileAvatar(
+                          photoPath: data['photoPath']?.toString(),
+                          name: (data['name'] ?? 'Moi').toString(),
+                          radius: 21,
+                        ),
+                        const CircleAvatar(
+                          radius: 9,
+                          backgroundColor: Colors.white,
+                          child: Icon(
+                            Icons.camera_alt,
+                            size: 12,
+                            color: blue,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          if (uploadingPhoto)
+            const Padding(
+              padding: EdgeInsets.all(10),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  color: Colors.white,
+                  strokeWidth: 2,
+                ),
+              ),
+            ),
           IconButton(
             onPressed: logout,
             icon: const Icon(Icons.logout),
@@ -439,12 +644,10 @@ class _HomePageState extends State<HomePage> {
                         vertical: 5,
                       ),
                       child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: blue,
-                          child: Text(
-                            name.isEmpty ? '?' : name[0].toUpperCase(),
-                            style: const TextStyle(color: Colors.white),
-                          ),
+                        leading: ProfileAvatar(
+                          photoPath: user['photoPath']?.toString(),
+                          name: name,
+                          radius: 27,
                         ),
                         title: Text(name),
                         subtitle: const Text('Membre DuoChat'),
@@ -459,6 +662,8 @@ class _HomePageState extends State<HomePage> {
                               builder: (_) => ChatPage(
                                 receiverId: users[index].id,
                                 receiverName: name,
+                                receiverPhotoPath:
+                                    user['photoPath']?.toString(),
                               ),
                             ),
                           );
@@ -476,14 +681,20 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+// =====================================================
+// DISCUSSION
+// =====================================================
+
 class ChatPage extends StatefulWidget {
   final String receiverId;
   final String receiverName;
+  final String? receiverPhotoPath;
 
   const ChatPage({
     super.key,
     required this.receiverId,
     required this.receiverName,
+    this.receiverPhotoPath,
   });
 
   @override
@@ -669,11 +880,8 @@ class _ChatPageState extends State<ChatPage> {
 
       if (path == null) {
         if (mounted) {
-          setState(() {
-            recording = false;
-          });
+          setState(() => recording = false);
         }
-
         showMessage('Aucun enregistrement trouvé.');
         return;
       }
@@ -689,17 +897,12 @@ class _ChatPageState extends State<ChatPage> {
       await sendVoice();
     } catch (e) {
       if (mounted) {
-        setState(() {
-          recording = false;
-        });
+        setState(() => recording = false);
       }
-
       showMessage('Erreur lors de l’envoi du vocal : $e');
     } finally {
       if (mounted) {
-        setState(() {
-          finalizingRecording = false;
-        });
+        setState(() => finalizingRecording = false);
       }
     }
   }
@@ -871,9 +1074,24 @@ class _ChatPageState extends State<ChatPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.receiverName),
         backgroundColor: navy,
         foregroundColor: Colors.white,
+        title: Row(
+          children: [
+            ProfileAvatar(
+              photoPath: widget.receiverPhotoPath,
+              name: widget.receiverName,
+              radius: 19,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                widget.receiverName,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
       ),
       body: Column(
         children: [
@@ -1015,9 +1233,7 @@ class _ChatPageState extends State<ChatPage> {
                     child: Text('Mon enregistrement vocal'),
                   ),
                   IconButton(
-                    onPressed: () {
-                      playLocalVoice();
-                    },
+                    onPressed: playLocalVoice,
                     icon: Icon(
                       playingAudioId == 'local:$recordedPath'
                           ? Icons.stop
@@ -1095,7 +1311,6 @@ class _ChatPageState extends State<ChatPage> {
                       ],
                     ),
                   ),
-
                 Row(
                   children: [
                     Expanded(
@@ -1118,7 +1333,6 @@ class _ChatPageState extends State<ChatPage> {
                         ),
                       ),
                     ),
-
                     IconButton(
                       onPressed: sending || recording || !chatReady
                           ? null
@@ -1137,7 +1351,6 @@ class _ChatPageState extends State<ChatPage> {
                               size: 30,
                             ),
                     ),
-
                     IconButton(
                       onPressed: sending || finalizingRecording
                           ? null
