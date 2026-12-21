@@ -460,9 +460,7 @@ class _HomePageState extends State<HomePage> {
           .upload(
             storagePath,
             File(picked.path),
-            fileOptions: FileOptions(
-              contentType: contentType,
-            ),
+            fileOptions: FileOptions(contentType: contentType),
           );
 
       await FirebaseFirestore.instance
@@ -487,7 +485,6 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> logout() async {
     await FirebaseAuth.instance.signOut();
-
     profileImageCache.clear();
 
     if (!mounted) return;
@@ -723,6 +720,9 @@ class _ChatPageState extends State<ChatPage> {
   final Stopwatch stopwatch = Stopwatch();
   Timer? recordingTimer;
 
+  // Empêche de lancer plusieurs fois la mise à jour du même message.
+  final Set<String> updatingReceipts = {};
+
   @override
   void initState() {
     super.initState();
@@ -762,6 +762,100 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  // =====================================================
+  // CONFIRMATIONS DE LIVRAISON ET DE LECTURE
+  // =====================================================
+
+  Future<void> markMessageAsRead(
+    QueryDocumentSnapshot<Map<String, dynamic>> messageDoc,
+  ) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    final data = messageDoc.data();
+
+    // On ne modifie que les messages reçus.
+    if (data['receiverId'] != user.uid) return;
+
+    // Les messages supprimés ne sont pas concernés.
+    if (data['isDeletedForEveryone'] == true) return;
+
+    final deletedFor = data['deletedFor'] is List
+        ? List<String>.from(data['deletedFor'])
+        : <String>[];
+
+    if (deletedFor.contains(user.uid)) return;
+
+    final deliveredAt = data['deliveredAt'];
+    final readAt = data['readAt'];
+
+    if (deliveredAt != null && readAt != null) return;
+
+    if (!updatingReceipts.add(messageDoc.id)) return;
+
+    try {
+      final ref = messageDoc.reference;
+
+      // Première mise à jour : message livré.
+      if (deliveredAt == null) {
+        await ref.update({
+          'deliveredAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      // Deuxième mise à jour : message lu.
+      if (readAt == null) {
+        await ref.update({
+          'readAt': FieldValue.serverTimestamp(),
+        });
+      }
+    } catch (e) {
+      debugPrint('Erreur confirmation message : $e');
+    } finally {
+      updatingReceipts.remove(messageDoc.id);
+    }
+  }
+
+  void markReceivedMessagesAsRead(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> messages,
+  ) {
+    for (final message in messages) {
+      final data = message.data();
+
+      if (data['receiverId'] == FirebaseAuth.instance.currentUser?.uid) {
+        markMessageAsRead(message);
+      }
+    }
+  }
+
+  // Icônes affichées uniquement sur les messages envoyés.
+  Widget buildMessageStatus(Map<String, dynamic> data) {
+    final readAt = data['readAt'];
+    final deliveredAt = data['deliveredAt'];
+
+    if (readAt != null) {
+      return const Icon(
+        Icons.done_all,
+        size: 17,
+        color: Color(0xFF64B5F6),
+      );
+    }
+
+    if (deliveredAt != null) {
+      return const Icon(
+        Icons.done_all,
+        size: 17,
+        color: Colors.white70,
+      );
+    }
+
+    return const Icon(
+      Icons.check,
+      size: 17,
+      color: Colors.white70,
+    );
+  }
+
   Future<void> sendText() async {
     final text = messageController.text.trim();
     final user = FirebaseAuth.instance.currentUser;
@@ -777,6 +871,8 @@ class _ChatPageState extends State<ChatPage> {
         'senderId': user.uid,
         'receiverId': widget.receiverId,
         'type': 'text',
+        'deliveredAt': null,
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -950,6 +1046,8 @@ class _ChatPageState extends State<ChatPage> {
         'durationSeconds': recordedDuration < 1 ? 1 : recordedDuration,
         'deletedFor': [],
         'isDeletedForEveryone': false,
+        'deliveredAt': null,
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -973,7 +1071,10 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  // Supprimer uniquement dans la discussion de l'utilisateur actuel.
+  // =====================================================
+  // SUPPRESSION DES MESSAGES VOCAUX
+  // =====================================================
+
   Future<void> deleteVoiceForMe(
     DocumentReference<Map<String, dynamic>> messageRef,
   ) async {
@@ -993,8 +1094,6 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  // Masquer le message chez les deux participants.
-  // Seul l'expéditeur peut utiliser cette option.
   Future<void> deleteVoiceForEveryone(
     DocumentReference<Map<String, dynamic>> messageRef,
   ) async {
@@ -1076,6 +1175,10 @@ class _ChatPageState extends State<ChatPage> {
       },
     );
   }
+
+  // =====================================================
+  // LECTURE AUDIO
+  // =====================================================
 
   Future<void> stopPlayback() async {
     playbackGeneration++;
@@ -1178,6 +1281,10 @@ class _ChatPageState extends State<ChatPage> {
     super.dispose();
   }
 
+  // =====================================================
+  // AFFICHAGE DE LA DISCUSSION
+  // =====================================================
+
   @override
   Widget build(BuildContext context) {
     final currentId = FirebaseAuth.instance.currentUser!.uid;
@@ -1227,6 +1334,10 @@ class _ChatPageState extends State<ChatPage> {
                       }
 
                       final messages = snapshot.data!.docs;
+
+                      // Marquer comme livrés et lus les messages reçus
+                      // lorsque cette discussion est ouverte.
+                      markReceivedMessagesAsRead(messages);
 
                       if (messages.isEmpty) {
                         return const Center(
@@ -1334,14 +1445,23 @@ class _ChatPageState extends State<ChatPage> {
                                           fontSize: 16,
                                         ),
                                       ),
-                                    Text(
-                                      time,
-                                      style: TextStyle(
-                                        color: isMe
-                                            ? Colors.white70
-                                            : Colors.grey,
-                                        fontSize: 11,
-                                      ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          time,
+                                          style: TextStyle(
+                                            color: isMe
+                                                ? Colors.white70
+                                                : Colors.grey,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                        if (isMe) ...[
+                                          const SizedBox(width: 4),
+                                          buildMessageStatus(data),
+                                        ],
+                                      ],
                                     ),
                                   ],
                                 ),
