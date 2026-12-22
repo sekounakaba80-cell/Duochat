@@ -829,32 +829,37 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   // Icônes affichées uniquement sur les messages envoyés.
-  Widget buildMessageStatus(Map<String, dynamic> data) {
-    final readAt = data['readAt'];
-    final deliveredAt = data['deliveredAt'];
+  
+Widget buildMessageStatus(Map<String, dynamic> data) {
+  final readAt = data['readAt'];
+  final deliveredAt = data['deliveredAt'];
 
-    if (readAt != null) {
-      return const Icon(
-        Icons.done_all,
-        size: 17,
-        color: Color(0xFF64B5F6),
-      );
-    }
-
-    if (deliveredAt != null) {
-      return const Icon(
-        Icons.done_all,
-        size: 17,
-        color: Colors.white70,
-      );
-    }
-
+  // Deux coches bleues : message lu.
+  if (readAt != null) {
     return const Icon(
-      Icons.check,
-      size: 17,
-      color: Colors.white70,
+      Icons.done_all,
+      size: 18,
+      color: Color(0xFF4FC3F7),
     );
   }
+
+  // Deux coches grises : message livré.
+  if (deliveredAt != null) {
+    return const Icon(
+      Icons.done_all,
+      size: 18,
+      color: Color(0xFFBDBDBD),
+    );
+  }
+
+  // Une coche blanche : message envoyé.
+  return const Icon(
+    Icons.check,
+    size: 18,
+    color: Colors.white70,
+  );
+}
+
 
   Future<void> sendText() async {
     final text = messageController.text.trim();
